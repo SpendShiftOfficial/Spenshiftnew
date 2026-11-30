@@ -5,9 +5,9 @@ import styles from "./savings-offer.module.css";
 type Page = "home" | "pricing" | "included" | "how";
 const copy: Record<Page, { label: string; heading: string; intro: string }> = {
   home: {
-    label: "MADE FOR AUSTRALIANS",
-    heading: "See where you could spend less.",
-    intro: "Answer eight free questions about your spending. See what to check first. Want help taking action? Your own savings plan costs A$29 once.",
+    label: "FREE SAVINGS CHECK FOR AUSTRALIANS",
+    heading: "Could you be paying too much for everyday expenses?",
+    intro: "Answer 8 quick questions about your bills and everyday spending. Get free results showing what’s worth checking and a first step for each area.",
   },
   how: {
     label: "HOW IT WORKS",
@@ -64,7 +64,8 @@ export default function SavingsOffer({page="home"}:{page?:Page}) {
   return <div className={styles.page}><Header/><main className={styles.wrap}>
     <section className={styles.hero} data-ss-home-section={page==="home"?"hero":undefined}>
       <span className={styles.eyebrow}>{label}</span><h1>{heading}</h1>
-      <p>{intro}</p><Start placement="hero" homeCta={page==="home"?"hero":undefined}/><p className={styles.small}>8 free questions · No bank login · No card for free results</p>
+      <p>{intro}</p><Start placement="hero" homeCta={page==="home"?"hero":undefined}/><p className={styles.small}>{page==="home"?"No bank login · No card needed for free results":"8 free questions · No bank login · No card for free results"}</p>
+      {page==="home"&&<p className={styles.small}>Optional personalised savings plan: A$29 once. No subscription.</p>}
     </section>
     {page==="home"&&<>
       <section aria-labelledby="benefits-heading" data-ss-home-section="benefits">
