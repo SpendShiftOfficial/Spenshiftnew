@@ -824,7 +824,12 @@ try{
    await noOverflow(page);
   });
   await test('one-off shopping stays separate from recurring savings '+viewport.width,async()=>{
-   const c=await browser.newContext({viewport});const shopping=await c.newPage();
+   // Independent synthetic buyer. Keep WebKit's shopping scenario in a separate
+   // browser process so closing it cannot disturb the existing report page.
+   const shoppingBrowser=process.env.SS_ENGINE==='webkit'?await chromium.launch({headless:true}):browser;
+   let c;
+   try{
+   c=await shoppingBrowser.newContext({viewport});const shopping=await c.newPage();
    await go(shopping,'/report-preview?customer=all-seven');
    const tracker=shopping.getByRole('region',{name:'See what your changes are worth'});
    await tracker.getByRole('button',{name:'Record my first change'}).click();
@@ -856,7 +861,9 @@ try{
    assert.match(totals,/\$240 less/,'First-year total must include only recurring spending');
    assert.match(await restored.getByLabel('One-time spending change').innerText(),/\$60 less/);
    await noOverflow(shopping);
-   await c.close();
+   }finally{
+    try{await c?.close();}finally{if(shoppingBrowser!==browser)await shoppingBrowser.close();}
+   }
   });
   await test('paid tracker excludes bills a buyer explicitly does not pay '+viewport.width,async()=>{
    await go(page,'/personalise');await page.locator('#demo').selectOption('household-bills');

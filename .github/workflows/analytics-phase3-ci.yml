@@ -1,5 +1,5 @@
 name: Phase 3 isolated verification
-run-name: Corrected report regression verification (${{ github.sha }})
+run-name: WebKit shopping-context isolation retest (${{ github.sha }})
 on:
   push:
     branches: [internal-analytics-phase3-ci-2026-12-04]
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   logic-and-postgres:
-    if: github.ref == 'refs/heads/internal-analytics-phase3-ci-2026-12-04' && github.event.head_commit.message != 'Targeted WebKit product navigation verification (test only)' && github.event.head_commit.message != 'WebKit isolated navigation diagnosis (test only)'
+    if: github.ref == 'refs/heads/internal-analytics-phase3-ci-2026-12-04' && github.event.head_commit.message != 'Isolated shopping browser regression (test only)' && github.event.head_commit.message != 'WebKit isolated navigation diagnosis (test only)'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
@@ -67,7 +67,7 @@ jobs:
     strategy:
       fail-fast: false
       # A one-off, test-only retest; all other pushes still run the full suite.
-      matrix: ${{ fromJSON(github.event.head_commit.message == 'Targeted WebKit product navigation verification (test only)' && '{"include":[{"engine":"webkit","suite":"product"}]}' || '{"include":[{"engine":"chromium","suite":"analytics"},{"engine":"chromium","suite":"product"},{"engine":"webkit","suite":"analytics"},{"engine":"webkit","suite":"product"}]}') }}
+      matrix: ${{ fromJSON(github.event.head_commit.message == 'Isolated shopping browser regression (test only)' && '{"include":[{"engine":"webkit","suite":"product"}]}' || '{"include":[{"engine":"chromium","suite":"analytics"},{"engine":"chromium","suite":"product"},{"engine":"webkit","suite":"analytics"},{"engine":"webkit","suite":"product"}]}') }}
     env:
       SUPABASE_URL: https://pcjgzbaigtsnevhcjqyd.supabase.co
       SUPABASE_SERVICE_ROLE_KEY: ci-placeholder-not-a-real-key
@@ -95,9 +95,9 @@ jobs:
       - name: Verify exact reviewed candidate
         run: bash scripts/analytics-v2-fixture/phase3-ci-verify.sh
       - name: Prove targeted rerun contains only approved test changes
-        if: github.event.head_commit.message == 'Targeted WebKit product navigation verification (test only)'
+        if: github.event.head_commit.message == 'Isolated shopping browser regression (test only)'
         env:
-          SS_VERIFIED_BASE: 9188d417f2fe8c3550d3413a6a39b12ba7f664d2
+          SS_VERIFIED_BASE: 5f4111d9035f8d3773db5dbb9e4beb0119ad6624
         run: |
           test "$(git rev-parse HEAD^)" = "$SS_VERIFIED_BASE"
           expected="$(printf '%s\n' '.github/workflows/analytics-phase3-ci.yml' 'scripts/analytics-v2-fixture/phase3-ci-verify.sh' 'scripts/check-phase1-browser.mjs' | sort)"
@@ -131,7 +131,7 @@ jobs:
             PHASE1_TEST_EMAILS=disabled PHASE1_TEST_AI=disabled SS_ENGINE="$SS_ENGINE" SS_SUITE="$SS_SUITE" \
             unshare --net --fork bash -c 'ip link set lo up; exec setpriv --reuid="$1" --regid="$2" --init-groups -- bash scripts/analytics-v2-fixture/phase3-ci-browser.sh' _ "$(id -u)" "$(id -g)"
   dependency-audit:
-    if: github.ref == 'refs/heads/internal-analytics-phase3-ci-2026-12-04' && github.event.head_commit.message != 'Targeted WebKit product navigation verification (test only)' && github.event.head_commit.message != 'WebKit isolated navigation diagnosis (test only)'
+    if: github.ref == 'refs/heads/internal-analytics-phase3-ci-2026-12-04' && github.event.head_commit.message != 'Isolated shopping browser regression (test only)' && github.event.head_commit.message != 'WebKit isolated navigation diagnosis (test only)'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
