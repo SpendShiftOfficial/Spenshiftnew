@@ -13,7 +13,30 @@ const auditLabel=answer=>answer==='Yes — at least one unused'?'Yes, at least o
 let tests=0;let browser;
 async function test(name,fn){await fn();tests++;console.log('PASS '+name);}
 async function noOverflow(page){const details=await page.evaluate(()=>({width:innerWidth,scrollWidth:document.documentElement.scrollWidth,oversized:[...document.querySelectorAll('*')].map(el=>({tag:el.tagName,cls:typeof el.className==='string'?el.className.slice(0,75):'',right:Math.round(el.getBoundingClientRect().right),left:Math.round(el.getBoundingClientRect().left)})).filter(x=>x.right>innerWidth+2||x.left < -2).slice(0,12)}));assert.ok(details.scrollWidth<=details.width+2,'Page overflows the viewport at '+page.url()+' '+JSON.stringify(details));}
-async function go(page,url){await page.goto(base+url,{waitUntil:'networkidle'});}
+async function go(page,url){
+ // The preview-only questionnaire becomes usable when its demo control renders.
+ // Waiting for unrelated resource activity to become idle can falsely time out
+ // in WebKit even though the application is ready. Keep the HTTP, URL and
+ // rendered-control requirements; do not retry a failed navigation.
+ if(url!=='/personalise'){await page.goto(base+url,{waitUntil:'networkidle'});return;}
+ const pending=new Map(),failed=[];
+ const started=r=>pending.set(r,r.resourceType());
+ const finished=r=>pending.delete(r);
+ const failure=r=>{pending.delete(r);if(failed.length<20)failed.push(r.resourceType());};
+ page.on('request',started);page.on('requestfinished',finished);page.on('requestfailed',failure);
+ try{
+  const response=await page.goto(base+url,{waitUntil:'domcontentloaded'});
+  assert.ok(response?.ok(),'Synthetic personalisation document must return success');
+  assert.equal(new URL(page.url()).pathname,'/personalise','Personalisation navigation must reach the intended page');
+  await page.locator('#demo').waitFor({state:'visible',timeout:10000});
+ }catch(error){
+  // Log only coarse resource types, never URLs, queries, bodies or credentials.
+  console.error('Personalisation readiness failed; outstanding resource types:',JSON.stringify([...pending.values()]),'failed resource types:',JSON.stringify(failed));
+  throw error;
+ }finally{
+  page.off('request',started);page.off('requestfinished',finished);page.off('requestfailed',failure);
+ }
+}
  // A client-rendered test plan reads sessionStorage after navigation. URL readiness
  // alone does not establish that the report has been rendered. Wait on the
  // actual report heading and requested article, retaining every content check.

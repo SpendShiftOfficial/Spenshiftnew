@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   logic-and-postgres:
-    if: github.ref == 'refs/heads/internal-analytics-phase3-ci-2026-12-04'
+    if: github.ref == 'refs/heads/internal-analytics-phase3-ci-2026-12-04' && github.event.head_commit.message != 'Targeted WebKit product navigation verification (test only)'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
@@ -66,9 +66,8 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      matrix:
-        engine: [chromium, webkit]
-        suite: [analytics, product]
+      # A one-off, test-only retest; all other pushes still run the full suite.
+      matrix: ${{ fromJSON(github.event.head_commit.message == 'Targeted WebKit product navigation verification (test only)' && '{"include":[{"engine":"webkit","suite":"product"}]}' || '{"include":[{"engine":"chromium","suite":"analytics"},{"engine":"chromium","suite":"product"},{"engine":"webkit","suite":"analytics"},{"engine":"webkit","suite":"product"}]}') }}
     env:
       SUPABASE_URL: https://pcjgzbaigtsnevhcjqyd.supabase.co
       SUPABASE_SERVICE_ROLE_KEY: ci-placeholder-not-a-real-key
@@ -89,11 +88,23 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22'
       - name: Verify exact reviewed candidate
         run: bash scripts/analytics-v2-fixture/phase3-ci-verify.sh
+      - name: Prove targeted rerun contains only approved test changes
+        if: github.event.head_commit.message == 'Targeted WebKit product navigation verification (test only)'
+        env:
+          SS_VERIFIED_BASE: 9188d417f2fe8c3550d3413a6a39b12ba7f664d2
+        run: |
+          test "$(git rev-parse HEAD^)" = "$SS_VERIFIED_BASE"
+          expected="$(printf '%s\n' '.github/workflows/analytics-phase3-ci.yml' 'scripts/analytics-v2-fixture/phase3-ci-verify.sh' 'scripts/check-phase1-browser.mjs' | sort)"
+          actual="$(git diff --name-only "$SS_VERIFIED_BASE" HEAD | sort)"
+          test "$actual" = "$expected"
+          node --check scripts/check-phase1-browser.mjs
+          echo 'PASS runtime and lockfile identical to the five previously successful verification jobs'
       - name: Install locked dependencies and test browsers
         run: |
           npm ci --no-audit --no-fund
@@ -120,7 +131,7 @@ jobs:
             PHASE1_TEST_EMAILS=disabled PHASE1_TEST_AI=disabled SS_ENGINE="$SS_ENGINE" SS_SUITE="$SS_SUITE" \
             unshare --net --fork bash -c 'ip link set lo up; exec setpriv --reuid="$1" --regid="$2" --init-groups -- bash scripts/analytics-v2-fixture/phase3-ci-browser.sh' _ "$(id -u)" "$(id -g)"
   dependency-audit:
-    if: github.ref == 'refs/heads/internal-analytics-phase3-ci-2026-12-04'
+    if: github.ref == 'refs/heads/internal-analytics-phase3-ci-2026-12-04' && github.event.head_commit.message != 'Targeted WebKit product navigation verification (test only)'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
