@@ -1,0 +1,101 @@
+name: WebKit baseline versus candidate
+run-name: Compare exact production and candidate revisions
+on:
+  push:
+    branches: [internal-analytics-phase3-ci-2026-12-04]
+    paths:
+      - '.github/workflows/webkit-baseline-comparison.yml'
+permissions:
+  contents: read
+concurrency:
+  group: webkit-baseline-comparison
+  cancel-in-progress: false
+jobs:
+  navigation-comparison:
+    if: github.ref == 'refs/heads/internal-analytics-phase3-ci-2026-12-04' && github.event.head_commit.message == 'Compare production and candidate WebKit navigation (test only)'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - revision: production-baseline
+            sha: 35b8117d9e83e972384c224c20f6190d63e4e673
+            lock: 042c7bd63df636e35466d1f0be59f9936f496d26
+          - revision: proposed-candidate
+            sha: 5cb0a6a8bdceb530b6a572d8fbc056c50b4ca991
+            lock: de35071e98b516861e0057b6f64c36a8fa011c11
+    env:
+      SUPABASE_URL: https://pcjgzbaigtsnevhcjqyd.supabase.co
+      SUPABASE_SERVICE_ROLE_KEY: ci-placeholder-not-a-real-key
+      STRIPE_SECRET_KEY: sk_test_ci_placeholder
+      NEXT_PUBLIC_SITE_URL: http://127.0.0.1:3000
+      VERCEL_ENV: preview
+      SPENDSHIFT_ALLOW_PREVIEW_PAYMENTS: 'false'
+      SPENDSHIFT_AGGREGATE_METRICS_ENABLED: 'false'
+      SPENDSHIFT_ANALYTICS_V2_FIXTURE: 'false'
+      SPENDSHIFT_ANALYTICS_V2_OWNER_FIXTURE: 'false'
+      SPENDSHIFT_ANALYTICS_V2_PROVIDER_FIXTURE: 'false'
+      PHASE1_TEST_EMAILS: disabled
+      PHASE1_TEST_AI: disabled
+      NEXT_TELEMETRY_DISABLED: '1'
+      SS_ENGINE: webkit
+      SS_SUITE: product
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Verify diagnostic reference and deployment exclusion
+        run: |
+          test "$(git rev-parse HEAD^)" = "5cb0a6a8bdceb530b6a572d8fbc056c50b4ca991"
+          bash scripts/analytics-v2-fixture/phase3-ci-verify.sh
+          expected="$(printf '%s\n' '.github/workflows/analytics-phase3-ci.yml' '.github/workflows/webkit-baseline-comparison.yml' | sort)"
+          actual="$(git diff --name-only "5cb0a6a8bdceb530b6a572d8fbc056c50b4ca991" HEAD | sort)"
+          test "$actual" = "$expected"
+          test "$(git hash-object 'scripts/analytics-v2-fixture/test-webkit-navigation-diagnostic.mjs')" = '8fed9d3eef0ff5a957e1c6e0727e5e6410aed4fe'
+          echo 'PASS comparison changes affect CI workflows only'
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ matrix.sha }}
+          path: comparison-source
+          persist-credentials: false
+      - name: Verify exact application revision and copy the identical diagnostic test
+        env:
+          SS_REVISION: ${{ matrix.revision }}
+          SS_TEST_SHA: ${{ matrix.sha }}
+          SS_LOCK_SHA: ${{ matrix.lock }}
+        run: |
+          test "$(git -C comparison-source rev-parse HEAD)" = "$SS_TEST_SHA"
+          test -z "$(git -C comparison-source status --porcelain)"
+          test "$(git -C comparison-source hash-object package-lock.json)" = "$SS_LOCK_SHA"
+          cp 'scripts/analytics-v2-fixture/test-webkit-navigation-diagnostic.mjs' 'comparison-source/scripts/analytics-v2-fixture/test-webkit-navigation-diagnostic.mjs'
+          test "$(git -C comparison-source hash-object 'scripts/analytics-v2-fixture/test-webkit-navigation-diagnostic.mjs')" = '8fed9d3eef0ff5a957e1c6e0727e5e6410aed4fe'
+          node --check 'comparison-source/scripts/analytics-v2-fixture/test-webkit-navigation-diagnostic.mjs'
+          echo "PASS exact revision $SS_REVISION $SS_TEST_SHA and identical diagnostic source"
+      - name: Install locked dependencies and WebKit
+        working-directory: comparison-source
+        run: |
+          npm ci --no-audit --no-fund
+          npm install --prefix /tmp/ss-node-pw --no-audit --no-fund playwright@1.56.1
+          node /tmp/ss-node-pw/node_modules/playwright/cli.js install --with-deps webkit
+      - name: Full dependency-linked typecheck and build with synthetic placeholders
+        working-directory: comparison-source
+        run: |
+          node node_modules/typescript/bin/tsc --noEmit
+          npm run build
+      - name: Fresh WebKit sessions and exact preceding sequence in loopback-only namespace
+        working-directory: comparison-source
+        run: |
+          sudo env -i PATH="$PATH" HOME="$HOME" CI=true NEXT_TELEMETRY_DISABLED=1 \
+            SUPABASE_URL="$SUPABASE_URL" SUPABASE_SERVICE_ROLE_KEY="$SUPABASE_SERVICE_ROLE_KEY" \
+            STRIPE_SECRET_KEY="$STRIPE_SECRET_KEY" NEXT_PUBLIC_SITE_URL="$NEXT_PUBLIC_SITE_URL" \
+            VERCEL_ENV=preview SPENDSHIFT_ALLOW_PREVIEW_PAYMENTS=false SPENDSHIFT_AGGREGATE_METRICS_ENABLED=false \
+            SPENDSHIFT_ANALYTICS_V2_FIXTURE="$SPENDSHIFT_ANALYTICS_V2_FIXTURE" \
+            SPENDSHIFT_ANALYTICS_V2_OWNER_FIXTURE="$SPENDSHIFT_ANALYTICS_V2_OWNER_FIXTURE" \
+            SPENDSHIFT_ANALYTICS_V2_PROVIDER_FIXTURE="$SPENDSHIFT_ANALYTICS_V2_PROVIDER_FIXTURE" \
+            PHASE1_TEST_EMAILS=disabled PHASE1_TEST_AI=disabled SS_ENGINE="$SS_ENGINE" SS_SUITE="$SS_SUITE" \
+            unshare --net --fork bash -c 'ip link set lo up; exec setpriv --reuid="$1" --regid="$2" --init-groups -- bash -euc '\''test "$(ip -o link show | wc -l)" -eq 1; test -z "$(ip route show)"; echo "PASS loopback-only test network"; PLAYWRIGHT_INSTALL_PATH=/tmp/ss-node-pw/package.json node scripts/analytics-v2-fixture/test-webkit-navigation-diagnostic.mjs'\''' _ "$(id -u)" "$(id -g)"
