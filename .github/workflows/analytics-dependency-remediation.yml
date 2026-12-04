@@ -1,0 +1,99 @@
+name: Isolated dependency resolution
+on:
+  push:
+    branches: [internal-analytics-phase3-ci-2026-12-04]
+    paths:
+      - '.github/workflows/analytics-dependency-remediation.yml'
+permissions:
+  contents: read
+jobs:
+  resolve:
+    if: github.ref == 'refs/heads/internal-analytics-phase3-ci-2026-12-04'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+      npm_config_registry: https://registry.npmjs.org/
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Pin existing direct dependencies and resolve approved Next.js security upgrade
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const pkg=JSON.parse(fs.readFileSync('package.json','utf8'));
+          const lock=JSON.parse(fs.readFileSync('package-lock.json','utf8'));
+          assert.equal(JSON.parse(fs.readFileSync('vercel.json','utf8')).git.deploymentEnabled['internal-analytics-phase3-ci-2026-12-04'],false);
+          for(const group of ['dependencies','devDependencies']){
+            for(const name of Object.keys(pkg[group])){
+              const version=lock.packages['node_modules/'+name]?.version;
+              assert.match(version,/^\d+\.\d+\.\d+$/);
+              pkg[group][name]=version;
+            }
+          }
+          pkg.dependencies.next='16.5.0';
+          pkg.devDependencies['eslint-config-next']='16.5.0';
+          fs.writeFileSync('package.json',JSON.stringify(pkg,null,2)+'\n');
+          fs.writeFileSync('/tmp/ss-expected-package.json',fs.readFileSync('package.json'));
+          JS
+          npm view next@16.5.0 version
+          npm view eslint-config-next@16.5.0 version
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          set +e
+          npm audit fix --package-lock-only --ignore-scripts --no-fund
+          fix_status=$?
+          set -e
+          echo "npm audit fix exit: $fix_status"
+          cmp package.json /tmp/ss-expected-package.json
+      - name: Validate registry-only lockfile and audit both dependency trees
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const pkg=JSON.parse(fs.readFileSync('package.json','utf8'));
+          const lock=JSON.parse(fs.readFileSync('package-lock.json','utf8'));
+          assert.equal(lock.lockfileVersion,3);
+          for(const group of ['dependencies','devDependencies']){
+            assert.deepEqual(lock.packages[''][group],pkg[group]);
+            for(const [name,version] of Object.entries(pkg[group]))assert.equal(lock.packages['node_modules/'+name].version,version);
+          }
+          for(const [path,entry] of Object.entries(lock.packages)){
+            if(!path)continue;
+            assert.ok(path.startsWith('node_modules/'),'unexpected dependency path');
+            assert.ok(!entry.link,'unexpected local link');
+            assert.match(entry.resolved,/^https:\/\/registry\.npmjs\.org\//);
+            assert.match(entry.integrity,/^sha(?:512|384|256|1)-/);
+          }
+          console.log('PASS lockfile registry, integrity and exact direct versions',Object.keys(lock.packages).length);
+          JS
+          npm audit --omit=dev --json > /tmp/ss-audit-prod.json || true
+          npm audit --json > /tmp/ss-audit-all.json || true
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import {execFileSync} from 'node:child_process';
+          import assert from 'node:assert/strict';
+          for(const kind of ['prod','all']){
+            const audit=JSON.parse(fs.readFileSync('/tmp/ss-audit-'+kind+'.json','utf8'));
+            assert.ok(audit.metadata?.vulnerabilities,'audit returned no valid results');
+            console.log('SS_AUDIT_'+kind.toUpperCase()+' '+JSON.stringify(audit.metadata.vulnerabilities));
+            if(audit.metadata.vulnerabilities.total)console.log('SS_REMAINING_'+kind.toUpperCase()+' '+JSON.stringify(Object.fromEntries(Object.entries(audit.vulnerabilities||{}).map(([name,v])=>[name,{severity:v.severity,range:v.range,fixAvailable:v.fixAvailable}]))));
+          }
+          // These are public package metadata only, not application data or credentials.
+          for(const name of ['package.json','package-lock.json']){
+            const sha=execFileSync('git',['hash-object',name],{encoding:'utf8'}).trim();
+            const bytes=fs.readFileSync(name);
+            const b64=bytes.toString('base64');
+            const chunks=b64.match(/.{1,4096}/g);
+            console.log('SS_MANIFEST '+JSON.stringify({name,sha,bytes:bytes.length,chunks:chunks.length}));
+            chunks.forEach((chunk,index)=>console.log('SS_PACKAGE_CHUNK '+name+' '+index+' '+chunk));
+          }
+          const prod=JSON.parse(fs.readFileSync('/tmp/ss-audit-prod.json','utf8'));
+          const all=JSON.parse(fs.readFileSync('/tmp/ss-audit-all.json','utf8'));
+          assert.equal(prod.metadata.vulnerabilities.total,0,'Production audit has unresolved advisories');
+          assert.equal(all.metadata.vulnerabilities.total,0,'Full audit has unresolved advisories');
+          JS
