@@ -156,6 +156,7 @@ export default function Results() {
         content_type: "product", value: PLAN_PRICE_CENTS / 100, currency: "AUD",
       });
       trackMetaStandard("InitiateCheckout", { value: PLAN_PRICE_CENTS / 100, currency: "AUD" });
+      const grace=metric.navigationGrace();if(grace)await grace.catch(()=>{});
       window.location.assign(data.url);
     } catch (err) {
       metric.record("safe_ui_error",{error:"checkout_open_failed"});

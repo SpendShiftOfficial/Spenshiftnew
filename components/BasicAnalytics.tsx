@@ -21,7 +21,7 @@ function homeElementVisible(el:HTMLElement){
  const samples=[[.5,.5],[.25,.25],[.75,.75],[.25,.75],[.75,.25]];
  return samples.filter(([x,y])=>{const hit=document.elementFromPoint(x1+(x2-x1)*x,y1+(y2-y1)*y);return !!hit&&el.contains(hit);}).length>=3;
 }
-const Context=createContext({emit:noop as (event:Metric)=>boolean,allowed:noop,ready:false,revision:0});
+const Context=createContext({emit:noop as (event:Metric)=>boolean,allowed:noop,navigationGrace:():Promise<void>|null=>null,ready:false,revision:0});
 const pageCode=(path:string)=>Object.keys(pages).find(key=>pages[key]===path);
 const eligible=(path:string)=>!!pageCode(path)||path==="/audit"||path==="/results";
 const visible=()=>document.visibilityState==="visible"&&!(document as Document&{prerendering?:boolean}).prerendering;
@@ -37,7 +37,7 @@ function informedBySavedChoice(){
  }catch{return false;}
 }
 export function useBasicMetricScope(){
- const {emit,allowed,ready,revision}=useContext(Context);
+ const {emit,allowed,navigationGrace,ready,revision}=useContext(Context);
  const seen=useRef(new Set<string>());
  const record=useCallback((event:string,fields:Record<string,string|number>={},key?:string)=>{
    if(typeof document==="undefined"||!visible()||!allowed())return false;
@@ -47,7 +47,7 @@ export function useBasicMetricScope(){
    seen.current.add(mark);return true;
  },[emit,allowed]);
  const reset=useCallback(()=>seen.current.clear(),[]);
- return {record,reset,ready,revision};
+ return {record,reset,navigationGrace,ready,revision};
 }
 export function useForegroundClock(active:boolean,run:number){
  const {allowed,revision}=useContext(Context);
@@ -64,7 +64,8 @@ export function useForegroundClock(active:boolean,run:number){
 export const durationBucket=(ms:number)=>ms<30000?"under_30":ms<60000?"30_59":ms<120000?"60_119":ms<240000?"120_239":"240_plus";
 function PublicObserver({path,entry}:{path:string;entry:()=>void}){
  const code=pageCode(path);
- const {record,ready,revision}=useBasicMetricScope();
+ const {record,navigationGrace,ready,revision}=useBasicMetricScope();
+ const navigating=useRef(false);
  const {allowed}=useContext(Context);
  const elapsed=useRef(0),last=useRef<number|null>(null),height=useRef({h:0,at:0});
  const homeSeen=useRef(new Set<string>()),dwell=useRef(createDwellTracker());
@@ -109,13 +110,22 @@ function PublicObserver({path,entry}:{path:string;entry:()=>void}){
      const homeCta=a.dataset.ssHomeCta;
      if(home&&destination==="/audit"&&homeCta&&Object.hasOwn(homeCtas,homeCta)&&emitHome("home_cta_"+homeCta+"_impression"))emitHome("home_cta_"+homeCta+"_click");
      if(a.hasAttribute("data-ss-nav")&&destination){const nav=pageCode(destination);if(nav)record("public_nav_click",{page:nav});}
+     // Only the existing native /audit anchor needs a full-document navigation grace.
+     // Preserve modified clicks, downloads and new-tab behaviour; never block a privacy-off visitor.
+     if(destination==="/audit"&&a.hasAttribute("data-ss-native-audit")&&!e.defaultPrevented&&e.cancelable&&e.button===0&&!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&!e.altKey&&(!a.target||a.target==="_self")&&!a.hasAttribute("download")){
+       if(navigating.current){e.preventDefault();return;}
+       const grace=navigationGrace();if(grace){e.preventDefault();navigating.current=true;
+         const go=()=>{navigating.current=false;if(location.pathname===path)window.location.assign("/audit");};
+         void grace.then(go,go);
+       }
+     }
    };
    const toggle=(e:Event)=>{if(!visible()||location.pathname!==path)return;const d=e.target;if(d instanceof HTMLDetailsElement&&d.open){const faq=d.getAttribute("data-ss-faq");if(faq&&enums.faq.includes(faq))record("faq_open",{faq});}};
    tick();const timer=window.setInterval(tick,500);
    window.addEventListener("click",click,true);document.addEventListener("toggle",toggle,true);
    document.addEventListener("visibilitychange",onVisibility);
    return()=>{clearInterval(timer);last.current=null;dwell.current.reset();window.removeEventListener("click",click,true);document.removeEventListener("toggle",toggle,true);document.removeEventListener("visibilitychange",onVisibility);};
- },[code,path,ready,revision,record,entry,allowed]);
+ },[code,path,ready,revision,record,entry,allowed,navigationGrace]);
  return null;
 }
 // Use Next's Web Vitals instrumentation, restricted to the original public document.
@@ -186,6 +196,7 @@ export default function BasicAnalytics({children,fixture=true,granular=false,col
  },[ready,path,showNotice]);
  const emit=useCallback((event:Metric)=>collector.current?.emit(event)===true,[]);
  const allowed=useCallback(()=>collector.current?.allowed()===true,[]);
+ const navigationGrace=useCallback(()=>{try{return collector.current?.navigationGrace()??null;}catch{return null;}},[]);
  const entry=useCallback(()=>{
    if(entrySeen.current||location.pathname!==initialPath.current)return;
    const code=pageCode(initialPath.current);if(!code)return;
@@ -236,7 +247,7 @@ export default function BasicAnalytics({children,fixture=true,granular=false,col
    setStatus("");setSettings(v=>!v);
    if(standaloneSettings&&settings)requestAnimationFrame(()=>privateTrigger.current?.focus());
  };
- return <Context.Provider value={{emit,allowed,ready,revision}}>
+ return <Context.Provider value={{emit,allowed,navigationGrace,ready,revision}}>
    {standaloneSettings&&!showNotice&&<button ref={privateTrigger} className={styles.privateTrigger} type="button" onClick={()=>{setStatus("");setSettings(true);}}>Privacy settings</button>}
    {showNotice&&<aside ref={notice} tabIndex={-1} aria-label="Privacy notice" data-ss-privacy-notice="basic" className={styles.notice}>
     <div className={styles.inner}>
