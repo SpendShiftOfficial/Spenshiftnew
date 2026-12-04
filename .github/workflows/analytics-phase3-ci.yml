@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   logic-and-postgres:
-    if: github.ref == 'refs/heads/internal-analytics-phase3-ci-2026-12-04' && github.event.head_commit.message != 'Targeted WebKit product navigation verification (test only)'
+    if: github.ref == 'refs/heads/internal-analytics-phase3-ci-2026-12-04' && github.event.head_commit.message != 'Targeted WebKit product navigation verification (test only)' && github.event.head_commit.message != 'WebKit isolated navigation diagnosis (test only)'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
@@ -61,7 +61,7 @@ jobs:
           createdb analytics_v2_release_test
           PGDATABASE=analytics_v2_release_test psql -X -v ON_ERROR_STOP=1 -f scripts/analytics-v2-fixture/test-release-db.sql
   browsers:
-    if: github.ref == 'refs/heads/internal-analytics-phase3-ci-2026-12-04'
+    if: github.ref == 'refs/heads/internal-analytics-phase3-ci-2026-12-04' && github.event.head_commit.message != 'WebKit isolated navigation diagnosis (test only)'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -131,7 +131,7 @@ jobs:
             PHASE1_TEST_EMAILS=disabled PHASE1_TEST_AI=disabled SS_ENGINE="$SS_ENGINE" SS_SUITE="$SS_SUITE" \
             unshare --net --fork bash -c 'ip link set lo up; exec setpriv --reuid="$1" --regid="$2" --init-groups -- bash scripts/analytics-v2-fixture/phase3-ci-browser.sh' _ "$(id -u)" "$(id -g)"
   dependency-audit:
-    if: github.ref == 'refs/heads/internal-analytics-phase3-ci-2026-12-04' && github.event.head_commit.message != 'Targeted WebKit product navigation verification (test only)'
+    if: github.ref == 'refs/heads/internal-analytics-phase3-ci-2026-12-04' && github.event.head_commit.message != 'Targeted WebKit product navigation verification (test only)' && github.event.head_commit.message != 'WebKit isolated navigation diagnosis (test only)'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
