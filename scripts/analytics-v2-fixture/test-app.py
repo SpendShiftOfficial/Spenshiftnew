@@ -93,8 +93,24 @@ try:
             assert sql("SELECT count(*) FROM public.spendshift_metrics_v2_daily WHERE dimension_code='market' AND metric_code<>'site_entry'")=='0'
             print('PASS server-derived market '+bucket+' with optional choice '+str(choice))
             after=totals()
-            for e in ['site_entry','home_cta_hero_impression','home_cta_hero_click','audit_arrival','audit_start','audit_complete','results_view','checkout_opened']:assert after.get(e,0)-before.get(e,0)==1,(choice,e,after,before)
+            for e in ['site_entry','public_cta_click','home_cta_hero_impression','home_cta_hero_click','audit_arrival','audit_start','audit_complete','results_view','upgrade_offer_view','upgrade_cta_click','checkout_opened']:assert after.get(e,0)-before.get(e,0)==1,(choice,e,after,before)
+            for e in ['audit_question_seen','audit_question_advanced']:assert after.get(e,0)-before.get(e,0)==8,(choice,e,after,before)
             ctx.close();count+=1
+        # Verify real browser-to-DB source labels without visiting external websites.
+        # These are source observations, not joined user journeys or proof of paid attribution.
+        for source,query,referer in [('instagram','?utm_source=instagram&utm_medium=social&utm_campaign=organic_social',None),('facebook','?utm_source=facebook&utm_medium=social&utm_campaign=organic_social',None),('tiktok','?utm_source=tiktok&utm_medium=social&utm_campaign=organic_social',None),('google','', 'https://www.google.com.au/'),('direct_or_unknown','',None),('facebook','?utm_source=facebook&utm_campaign=meta_founder_v1',None)]:
+            before_source=int(sql("SELECT COALESCE(SUM(event_count),0) FROM public.spendshift_metrics_v2_daily WHERE metric_code='site_entry' AND dimension_code='source' AND bucket_code='"+source+"'"))
+            ctx,page,sent,replies,external=setup()
+            page.goto(origin+'/'+query,**({'referer':referer} if referer else {}))
+            page.locator('[data-ss-privacy-notice="basic"]').wait_for();page.wait_for_timeout(1300)
+            page.get_by_role('button',name='Reject optional cookies',exact=True).click()
+            page.wait_for_timeout(300)
+            entries=[x for x in sent if x['event']=='site_entry'];assert len(entries)==1 and entries[0]['source']==source,(source,entries)
+            after_source=int(sql("SELECT COALESCE(SUM(event_count),0) FROM public.spendshift_metrics_v2_daily WHERE metric_code='site_entry' AND dimension_code='source' AND bucket_code='"+source+"'"))
+            assert after_source-before_source==1,(source,after_source,before_source)
+            assert not external,external
+            print('PASS stored source '+source+' / campaign '+entries[0]['campaign'])
+            ctx.close()
         for legacy in ['denied','granted']:
             ctx,page,sent,replies,external=setup(legacy)
             page.goto(origin+'/');page.wait_for_timeout(900);assert not sent

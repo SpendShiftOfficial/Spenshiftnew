@@ -3,7 +3,7 @@ import {createIngestion} from '../../lib/analytics-v2/ingest.mjs';
 import {marketFromCountry,marketBuckets} from '../../lib/analytics-v2/market.mjs';
 const origin='http://127.0.0.1:1234',calls=[];let passes=0;
 const make=(body,opts={})=>new Request(origin+(opts.path??'/api/analytics-v2'),{method:opts.method??'POST',headers:{Origin:origin,'Content-Type':'application/json',...opts.headers},...((opts.method??'POST')==='POST'?{body:typeof body==='string'?body:JSON.stringify(body)}:{})});
-const good={v:2,event:'audit_question_advanced',question:3};const run=createIngestion({enabled:true,origin,increment:args=>{calls.push(args);}});
+const good={v:2,event:'audit_question_advanced',question:3};const run=createIngestion({enabled:true,origin,increment:args=>{calls.push(args);return "accepted";}});
 async function status(handler,req,want){const res=await handler(req);assert.equal(res.status,want);assert.match(res.headers.get('cache-control'),/no-store/);assert.equal(await res.text(),'');passes++;}
 await status(createIngestion(),make(good),204);assert.equal(calls.length,0);
 await status(run,make(good),204);assert.deepEqual(calls,[{p_event:'audit_question_advanced',p_question:3}]);
@@ -13,7 +13,7 @@ await status(createIngestion({enabled:true,origin,increment:()=>{throw Error('sy
 await status(createIngestion({enabled:true,origin}),make(good),503);
 const entry={v:2,event:'site_entry',page:'home',source:'instagram',campaign:'none_or_unknown',device:'mobile',browser:'safari'};
 const marketCalls=[];let reads=0;
-const geo=createIngestion({enabled:true,origin,increment:a=>marketCalls.push(a),marketForEntry:r=>{reads++;return marketFromCountry(r.headers.get('x-vercel-ip-country'));}});
+const geo=createIngestion({enabled:true,origin,increment:a=>{marketCalls.push(a);return "accepted";},marketForEntry:r=>{reads++;return marketFromCountry(r.headers.get('x-vercel-ip-country'));}});
 for(const [code,expected] of [['AU','australia'],['NZ','outside_australia'],['US','outside_australia'],['GB','outside_australia'],['ZZ','unknown'],['XX','unknown'],['EU','unknown'],['AU, NZ','unknown'],['au','unknown'],['synthetic@example.invalid','unknown'],[null,'unknown']]){
  await status(geo,make(entry,{headers:code===null?{}:{'x-vercel-ip-country':code,'x-forwarded-for':'192.0.2.5','x-vercel-ip-city':'synthetic-city'}}),204);
  assert.equal(marketCalls.at(-1).p_market,expected);
@@ -27,8 +27,8 @@ await status(geo,make({...entry,ip:'192.0.2.5'}),400);
 await status(geo,make(entry,{headers:{Origin:'https://evil.invalid'}}),403);
 await status(geo,make(good,{headers:{'x-vercel-ip-country':'AU'}}),204);
 assert.equal(reads,11,'no geo lookup for rejected or non-entry events');assert.equal(Object.hasOwn(marketCalls.at(-1),'p_market'),false);
-await status(createIngestion({enabled:true,origin,increment:a=>marketCalls.push(a)}),make(entry,{headers:{'x-vercel-ip-country':'AU'}}),204);
+await status(createIngestion({enabled:true,origin,increment:a=>{marketCalls.push(a);return "accepted";}}),make(entry,{headers:{'x-vercel-ip-country':'AU'}}),204);
 assert.equal(marketCalls.at(-1).p_market,'unknown','unconfigured or local header not trusted');
-await status(createIngestion({enabled:true,origin,increment:a=>marketCalls.push(a),marketForEntry:()=>{throw Error('synthetic failure')}}),make(entry),204);
+await status(createIngestion({enabled:true,origin,increment:a=>{marketCalls.push(a);return "accepted";},marketForEntry:()=>{throw Error('synthetic failure')}}),make(entry),204);
 assert.equal(marketCalls.at(-1).p_market,'unknown');
 console.log('PASS '+passes+' request-handler status, no-cache and no-echo checks');

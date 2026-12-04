@@ -48,7 +48,7 @@ const faqs = [
   ["What happens after I pay?", "Answer a few more questions about your relevant spending areas. Your progress is saved. Then view your plan, which you can return to with your private link."],
 ];
 function Start({placement="body",homeCta}:{placement?:"hero"|"body";homeCta?:"hero"|"offer"|"final"}) {
-  return <a className={styles.primary} href="/audit" data-ss-cta={placement} data-ss-home-cta={homeCta}>Start my free savings check</a>;
+  return <a className={styles.primary} href="/audit" data-ss-native-audit="true" data-ss-cta={placement} data-ss-home-cta={homeCta}>Start my free savings check</a>;
 }
 function Tiles({ items }: { items: string[][] }) {
   return <div className={styles.tileGrid}>

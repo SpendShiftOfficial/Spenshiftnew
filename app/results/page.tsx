@@ -12,6 +12,7 @@ import { analyseSavings } from "@/lib/savings-engine";
 import { emptyRefinements } from "@/lib/report-refinements";
 import styles from "./results.module.css";
 import {useBasicMetricScope} from "@/components/BasicAnalytics";
+import {observeForegroundIntersection} from "@/lib/analytics-v2/offer-visibility.mjs";
 import {TERMS_VERSION,PLAN_PRICE_CENTS,validateAuditAnswers} from "@/lib/audit-schema";
 
 const firstChecks:Record<PersonalisationArea,string>={
@@ -111,9 +112,8 @@ export default function Results() {
     observe();document.addEventListener("visibilitychange",observe);return()=>document.removeEventListener("visibilitychange",observe);
   },[loaded,validForMetrics,metric.ready,metric.revision,metric.record]);
   useEffect(()=>{
-    if(!validForMetrics||!metric.ready||!offerRef.current||typeof IntersectionObserver==="undefined")return;
-    const observer=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting))metric.record("upgrade_offer_view");});
-    observer.observe(offerRef.current);return()=>observer.disconnect();
+    if(!validForMetrics||!metric.ready||!offerRef.current)return;
+    return observeForegroundIntersection(offerRef.current,()=>{metric.record("upgrade_offer_view");});
   },[validForMetrics,metric.ready,metric.revision,metric.record,areas.length,additionalArea]);
   const previewArea: PersonalisationArea = areas[0] || additionalArea || "subscriptions";
   const shownAreas = areas.length ? areas : additionalArea ? [additionalArea] : [];
@@ -156,6 +156,7 @@ export default function Results() {
         content_type: "product", value: PLAN_PRICE_CENTS / 100, currency: "AUD",
       });
       trackMetaStandard("InitiateCheckout", { value: PLAN_PRICE_CENTS / 100, currency: "AUD" });
+      const grace=metric.navigationGrace();if(grace)await grace.catch(()=>{});
       window.location.assign(data.url);
     } catch (err) {
       metric.record("safe_ui_error",{error:"checkout_open_failed"});
