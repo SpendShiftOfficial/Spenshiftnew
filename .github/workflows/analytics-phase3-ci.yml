@@ -1,4 +1,5 @@
 name: Phase 3 isolated verification
+run-name: Corrected report regression verification (${{ github.sha }})
 on:
   push:
     branches: [internal-analytics-phase3-ci-2026-12-04]
