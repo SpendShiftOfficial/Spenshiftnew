@@ -27,7 +27,16 @@ p=Path('scripts/check-phase1-browser.mjs')
 s=p.read_text()
 old="const {chromium}=createRequire(process.env.PLAYWRIGHT_INSTALL_PATH||process.cwd()+'/package.json')('playwright');"
 assert s.count(old)==1
-p.write_text(s.replace(old,"const chromium=createRequire(process.env.PLAYWRIGHT_INSTALL_PATH||process.cwd()+'/package.json')('playwright')[process.env.SS_ENGINE];"))
+s=s.replace(old,"const chromium=createRequire(process.env.PLAYWRIGHT_INSTALL_PATH||process.cwd()+'/package.json')('playwright')[process.env.SS_ENGINE];")
+# WebKit Playwright does not implement intercepted 302 fulfill. Use a synthetic
+# HTML navigation at the exact mocked report URL, retaining all assertions.
+import os
+if os.environ['SS_ENGINE']=='webkit':
+ old="status:302,headers:{location:base+'/plan-preview'}"
+ new="""status:200,contentType:'text/html',body:'<!doctype html><meta http-equiv="refresh" content="0;url='+base+'/plan-preview">'"""
+ assert s.count(old)==2
+ s=s.replace(old,new)
+p.write_text(s)
 PY
 echo "Testing real $SS_ENGINE engine / $SS_SUITE"
 if [ "$SS_SUITE" = product ]; then
@@ -46,7 +55,11 @@ else
  printf '%s\n' "$PGPASSWORD" > "$scratch/pw"
  initdb -D "$scratch/db" -U postgres --auth-local=trust --auth-host=scram-sha-256 --pwfile="$scratch/pw" >/dev/null
  rm "$scratch/pw"
- pg_ctl -D "$scratch/db" -o '-h 127.0.0.1 -p 5432' -l "$scratch/postgres.log" -w start
+ mkdir "$scratch/socket"
+ if ! pg_ctl -D "$scratch/db" -o "-h 127.0.0.1 -p 5432 -k $scratch/socket" -l "$scratch/postgres.log" -w start; then
+  cat "$scratch/postgres.log"
+  exit 1
+ fi
  createdb analytics_v2_test
  psql -X -v ON_ERROR_STOP=1 -f scripts/analytics-v2-fixture/test-db.sql
  psql -X -v ON_ERROR_STOP=1 -c 'TRUNCATE public.spendshift_metrics_v2_daily;'
