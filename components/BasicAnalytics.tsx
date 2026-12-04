@@ -7,7 +7,7 @@ import {decodePreference,privacyBlocked,stopPrivacyDocument} from "@/lib/analyti
 import Link from "next/link";
 import styles from "./privacy-notice.module.css";
 import {browserCollector,type Collector,type Choice,type Preference} from "@/lib/analytics-v2/browser.mjs";
-import {pages,enums,sourceCategory,campaignCategory,type Metric} from "@/lib/analytics-v2/core.mjs";
+import {pages,enums,sourceCategory,campaignCategory,browserCategory,type Metric} from "@/lib/analytics-v2/core.mjs";
 import {homeSections,homeCtas,homeTimingEvents,createDwellTracker} from "@/lib/analytics-v2/home-engagement.mjs";
 const noop=()=>false;
 // Check viewport intersection, visibility and actual hit testing. Coordinates stay local.
@@ -104,7 +104,7 @@ function PublicObserver({path,entry}:{path:string;entry:()=>void}){
      if(!e.isTrusted||!visible()||location.pathname!==path||!(e.target instanceof Element))return;
      const a=e.target.closest("a[data-ss-cta],a[data-ss-nav]");if(!(a instanceof HTMLAnchorElement))return;
      const destination=a.getAttribute("href"),place=a.getAttribute("data-ss-cta");
-     if(destination==="/audit"&&place&&enums.placement.includes(place))record("public_cta_click",{page:code,placement:place},"one-cta");
+     if(destination==="/audit"&&place&&enums.placement.includes(place)&&allowed()){entry();record("public_page_view",{page:code});record("public_cta_click",{page:code,placement:place},"one-cta");}
      // A trusted activation also qualifies as an impression, even before a one-second dwell.
      const homeCta=a.dataset.ssHomeCta;
      if(home&&destination==="/audit"&&homeCta&&Object.hasOwn(homeCtas,homeCta)&&emitHome("home_cta_"+homeCta+"_impression"))emitHome("home_cta_"+homeCta+"_click");
@@ -143,7 +143,7 @@ export default function BasicAnalytics({children,fixture=true,granular=false,col
  const [status,setStatus]=useState("");
  const [settings,setSettings]=useState(false);
  const settingsId=useId(),privateTrigger=useRef<HTMLButtonElement|null>(null);
- useEffect(()=>{setSettings(false);setStatus("");},[path]);
+ useEffect(()=>{collector.current?.cancelRetries();setSettings(false);setStatus("");},[path]);
  const entrySeen=useRef(false),noticeSeen=useRef(false),noticePresented=useRef(false);
  const failed=ready&&privacyBlocked();
  const privateSettings=granular&&!eligible(path)&&!path.startsWith('/internal/');
@@ -156,7 +156,7 @@ export default function BasicAnalytics({children,fixture=true,granular=false,col
    const sync=(e:StorageEvent)=>{if(e.key===null||e.key==="spendshift_privacy_v2"||e.key==="spendshift_cookie_consent"){
      const c=collector.current?.state();if(c){setPref(c.pref);setLegacy(c.legacy);setStorageVerified(c.readable&&c.storageOK);setRevision(v=>v+1);}
    }};
-   window.addEventListener("storage",sync);return()=>{window.removeEventListener("storage",sync);collector.current=null;};
+   window.addEventListener("storage",sync);return()=>{window.removeEventListener("storage",sync);collector.current?.dispose();collector.current=null;};
  },[collectionEnabled]);
  // Count only after the primary disclosure and quick controls have actually been
  // in the visible viewport across two animation frames. This is presentation,
@@ -180,8 +180,9 @@ export default function BasicAnalytics({children,fixture=true,granular=false,col
    };
    check();const timer=window.setInterval(()=>{if(done)clearInterval(timer);else check();},200);
    window.addEventListener("scroll",check,{passive:true});window.addEventListener("resize",check);
+   const viewport=window.visualViewport;viewport?.addEventListener("resize",check);viewport?.addEventListener("scroll",check);window.addEventListener("pageshow",check);
    document.addEventListener("visibilitychange",check);
-   return()=>{done=true;cancelAnimationFrame(first);cancelAnimationFrame(second);clearInterval(timer);window.removeEventListener("scroll",check);window.removeEventListener("resize",check);document.removeEventListener("visibilitychange",check);};
+   return()=>{done=true;cancelAnimationFrame(first);cancelAnimationFrame(second);clearInterval(timer);window.removeEventListener("scroll",check);window.removeEventListener("resize",check);viewport?.removeEventListener("resize",check);viewport?.removeEventListener("scroll",check);window.removeEventListener("pageshow",check);document.removeEventListener("visibilitychange",check);};
  },[ready,path,showNotice]);
  const emit=useCallback((event:Metric)=>collector.current?.emit(event)===true,[]);
  const allowed=useCallback(()=>collector.current?.allowed()===true,[]);
@@ -191,7 +192,7 @@ export default function BasicAnalytics({children,fixture=true,granular=false,col
    const source=sourceCategory(document.referrer,location.origin,location.search);
    if(source===null){entrySeen.current=true;return;}
    const ua=navigator.userAgent;
-   const browser=/Edg\//.test(ua)?"edge":/Firefox\//.test(ua)?"firefox":/Chrome\//.test(ua)?"chrome":/Safari\//.test(ua)?"safari":"other_or_unknown";
+   const browser=browserCategory(ua);
    const device=innerWidth<600?"mobile":innerWidth<1024?"tablet":"desktop";
    if(emit({v:2,event:"site_entry",page:code,source,campaign:campaignCategory(location.search),device,browser}))entrySeen.current=true;
  },[emit]);

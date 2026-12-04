@@ -8,7 +8,8 @@
   "git": {
     "deploymentEnabled": {
       "internal-analytics-v2-2026-11-25": false,
-      "privacy-button-removal-2026-11-27": false
+      "privacy-button-removal-2026-11-27": false,
+      "internal-analytics-phase3-ci-2026-12-04": false
     }
   }
 }

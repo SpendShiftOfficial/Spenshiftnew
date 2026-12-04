@@ -1,0 +1,133 @@
+name: Phase 3 isolated verification
+on:
+  push:
+    branches: [internal-analytics-phase3-ci-2026-12-04]
+permissions:
+  contents: read
+concurrency:
+  group: phase3-isolated-verification
+  cancel-in-progress: false
+jobs:
+  logic-and-postgres:
+    if: github.ref == 'refs/heads/internal-analytics-phase3-ci-2026-12-04'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: synthetic_only
+          POSTGRES_DB: analytics_v2_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d analytics_v2_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: '5432'
+      PGUSER: postgres
+      PGPASSWORD: synthetic_only
+      PGDATABASE: analytics_v2_test
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Verify exact reviewed candidate
+        run: bash scripts/analytics-v2-fixture/phase3-ci-verify.sh
+      - name: Isolated aggregate and delivery tests
+        run: |
+          node scripts/test-analytics-v2.mjs
+          for script in test-http test-client test-ingest test-report test-dashboard test-operational test-release test-finance; do
+            node "scripts/analytics-v2-fixture/$script.mjs"
+          done
+          node --experimental-strip-types scripts/analytics-v2-fixture/test-granular.mjs
+          node --test scripts/analytics-v2-fixture/phase3-ci-smoke.mjs
+      - name: Disposable PostgreSQL 17
+        run: |
+          test "$PGHOST" = 127.0.0.1
+          test "$PGDATABASE" = analytics_v2_test
+          psql -X -v ON_ERROR_STOP=1 -f scripts/analytics-v2-fixture/test-db.sql
+          seq 1 40 | xargs -P 8 -I '{}' psql -X -v ON_ERROR_STOP=1 -qAt -c "SET ROLE service_role; SELECT public.spendshift_increment_metrics_v2('audit_start');"
+          test "$(psql -X -qAt -c "SELECT event_count FROM public.spendshift_metrics_v2_daily WHERE metric_code='audit_start' AND dimension_code='all' AND bucket_code='all'")" = 40
+          echo "PASS 40/40 PostgreSQL concurrent increments"
+          createdb analytics_v2_release_test
+          PGDATABASE=analytics_v2_release_test psql -X -v ON_ERROR_STOP=1 -f scripts/analytics-v2-fixture/test-release-db.sql
+  browsers:
+    if: github.ref == 'refs/heads/internal-analytics-phase3-ci-2026-12-04'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, webkit]
+        suite: [analytics, product]
+    env:
+      SUPABASE_URL: https://pcjgzbaigtsnevhcjqyd.supabase.co
+      SUPABASE_SERVICE_ROLE_KEY: ci-placeholder-not-a-real-key
+      STRIPE_SECRET_KEY: sk_test_ci_placeholder
+      NEXT_PUBLIC_SITE_URL: ${{ matrix.suite == 'analytics' && 'http://127.0.0.1:3162' || 'http://127.0.0.1:3000' }}
+      VERCEL_ENV: preview
+      SPENDSHIFT_ALLOW_PREVIEW_PAYMENTS: 'false'
+      SPENDSHIFT_AGGREGATE_METRICS_ENABLED: 'false'
+      SPENDSHIFT_ANALYTICS_V2_FIXTURE: ${{ matrix.suite == 'analytics' && 'true' || 'false' }}
+      SPENDSHIFT_ANALYTICS_V2_OWNER_FIXTURE: ${{ matrix.suite == 'analytics' && 'true' || 'false' }}
+      SPENDSHIFT_ANALYTICS_V2_PROVIDER_FIXTURE: ${{ matrix.suite == 'analytics' && 'true' || 'false' }}
+      PHASE1_TEST_EMAILS: disabled
+      PHASE1_TEST_AI: disabled
+      NEXT_TELEMETRY_DISABLED: '1'
+      SS_ENGINE: ${{ matrix.engine }}
+      SS_SUITE: ${{ matrix.suite }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Verify exact reviewed candidate
+        run: bash scripts/analytics-v2-fixture/phase3-ci-verify.sh
+      - name: Install locked dependencies and test browsers
+        run: |
+          npm ci --no-audit --no-fund
+          python3 -m venv /tmp/ss-pw
+          /tmp/ss-pw/bin/pip install playwright==1.56.0
+          /tmp/ss-pw/bin/python -m playwright install --with-deps "$SS_ENGINE"
+          npm install --prefix /tmp/ss-node-pw --no-audit --no-fund playwright@1.56.1
+          node /tmp/ss-node-pw/node_modules/playwright/cli.js install "$SS_ENGINE"
+          sudo apt-get update
+          sudo apt-get install -y postgresql
+      - name: Full dependency-linked typecheck and build with synthetic placeholders
+        run: |
+          node node_modules/typescript/bin/tsc --noEmit
+          npm run build
+      - name: Real browser and customer journey in loopback-only namespace
+        run: |
+          sudo env -i PATH="$PATH" HOME="$HOME" CI=true NEXT_TELEMETRY_DISABLED=1 \
+            SUPABASE_URL="$SUPABASE_URL" SUPABASE_SERVICE_ROLE_KEY="$SUPABASE_SERVICE_ROLE_KEY" \
+            STRIPE_SECRET_KEY="$STRIPE_SECRET_KEY" NEXT_PUBLIC_SITE_URL="$NEXT_PUBLIC_SITE_URL" \
+            VERCEL_ENV=preview SPENDSHIFT_ALLOW_PREVIEW_PAYMENTS=false SPENDSHIFT_AGGREGATE_METRICS_ENABLED=false \
+            SPENDSHIFT_ANALYTICS_V2_FIXTURE="$SPENDSHIFT_ANALYTICS_V2_FIXTURE" \
+            SPENDSHIFT_ANALYTICS_V2_OWNER_FIXTURE="$SPENDSHIFT_ANALYTICS_V2_OWNER_FIXTURE" \
+            SPENDSHIFT_ANALYTICS_V2_PROVIDER_FIXTURE="$SPENDSHIFT_ANALYTICS_V2_PROVIDER_FIXTURE" \
+            PHASE1_TEST_EMAILS=disabled PHASE1_TEST_AI=disabled SS_ENGINE="$SS_ENGINE" SS_SUITE="$SS_SUITE" \
+            unshare --net --fork bash -c 'ip link set lo up; exec setpriv --reuid="$1" --regid="$2" --init-groups -- bash scripts/analytics-v2-fixture/phase3-ci-browser.sh' _ "$(id -u)" "$(id -g)"
+  dependency-audit:
+    if: github.ref == 'refs/heads/internal-analytics-phase3-ci-2026-12-04'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Read-only dependency vulnerability audit
+        run: npm audit --omit=dev --audit-level=high
