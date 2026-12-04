@@ -21,4 +21,6 @@ test "$(git hash-object 'scripts/analytics-v2-fixture/test-ingest.mjs')" = '1deb
 test "$(git hash-object 'components/SavingsOffer.tsx')" = '17aba77a16add2ed1efa972d46a528d9bf281420'
 test "$(git hash-object 'scripts/analytics-v2-fixture/phase3-ci-smoke.mjs')" = '963ca6e5cdeea2982d4aaec273d56a09fe875f8c'
 test "$(git hash-object 'scripts/analytics-v2-fixture/test-app.py')" = 'c268cb9153c9e2b962b28eb5db8a8726b393d950'
-echo 'PASS reviewed candidate and navigation-regression blobs match'
+test "$(git hash-object package.json)" = 'e2efa1cb2946fbb72cdf2385b8146481cec1784b'
+test "$(git hash-object package-lock.json)" = 'de35071e98b516861e0057b6f64c36a8fa011c11'
+echo 'PASS reviewed candidate, navigation correction and audited dependency lockfile match'

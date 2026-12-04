@@ -129,5 +129,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22'
-      - name: Read-only dependency vulnerability audit
-        run: npm audit --omit=dev --audit-level=high
+      - name: Read-only dependency vulnerability audit (production and all)
+        run: |
+          bash scripts/analytics-v2-fixture/phase3-ci-verify.sh
+          npm audit --omit=dev --audit-level=low
+          npm audit --audit-level=low
