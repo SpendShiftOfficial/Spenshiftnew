@@ -14,6 +14,21 @@ let tests=0;let browser;
 async function test(name,fn){await fn();tests++;console.log('PASS '+name);}
 async function noOverflow(page){const details=await page.evaluate(()=>({width:innerWidth,scrollWidth:document.documentElement.scrollWidth,oversized:[...document.querySelectorAll('*')].map(el=>({tag:el.tagName,cls:typeof el.className==='string'?el.className.slice(0,75):'',right:Math.round(el.getBoundingClientRect().right),left:Math.round(el.getBoundingClientRect().left)})).filter(x=>x.right>innerWidth+2||x.left < -2).slice(0,12)}));assert.ok(details.scrollWidth<=details.width+2,'Page overflows the viewport at '+page.url()+' '+JSON.stringify(details));}
 async function go(page,url){await page.goto(base+url,{waitUntil:'networkidle'});}
+ // A client-rendered test plan reads sessionStorage after navigation. URL readiness
+ // alone does not establish that the report has been rendered. Wait on the
+ // actual report heading and requested article, retaining every content check.
+ async function waitForPlan(page){
+   await page.getByText('YOUR SPENDSHIFT SAVINGS PLAN',{exact:true}).waitFor({state:'visible',timeout:10000});
+   await page.getByRole('heading',{name:/^Your (\d+ areas? to check|simple money plan)$/,level:1}).waitFor({state:'visible',timeout:10000});
+ }
+ async function revealReportArea(page,area){
+   await area.waitFor({state:'attached',timeout:10000});
+   if(!await area.isVisible()){
+     const wrapper=page.locator('details').filter({has:area});
+     await wrapper.locator('summary').first().click();
+   }
+   await area.waitFor({state:'visible',timeout:10000});
+ }
 async function next(page){await page.getByRole('button',{name:'Next',exact:true}).click();await page.waitForTimeout(180);}
 try{
  for(let i=0;i<90;i++){try{const r=await fetch(base+'/');if(r.ok)break;}catch{}if(i===89)throw new Error('Local app did not start: '+logs.slice(-3000));await new Promise(r=>setTimeout(r,1000));}
@@ -536,9 +551,9 @@ try{
    const review=await page.locator('body').innerText();
    assert.match(review,/Stan/);assert.match(review,/Netflix/);
    await page.getByRole('button',{name:'Make my plan',exact:true}).click();
-   await page.waitForURL('**/plan-preview');
+   await page.waitForURL('**/plan-preview');await waitForPlan(page);
    const subscriptions=page.locator('#area-subscriptions');
-   if(!await subscriptions.isVisible())await page.locator('details').filter({has:subscriptions}).locator('summary').first().click();
+   await revealReportArea(page,subscriptions);
    const result=await subscriptions.innerText();
    assert.match(result,/Possible yearly saving: \$420/);
    assert.match(result,/Stan/);assert.match(result,/Netflix/);
@@ -579,9 +594,9 @@ try{
    await next(page);await next(page);
    assert.match(await page.locator('body').innerText(),/You can skip the home-meal cost/);
    await page.getByRole('button',{name:'Make my plan',exact:true}).click();
-   await page.waitForURL('**/plan-preview');
+   await page.waitForURL('**/plan-preview');await waitForPlan(page);
    const takeaway=page.locator('#area-takeaway');
-   if(!await takeaway.isVisible())await page.locator('details').filter({has:takeaway}).locator('summary').first().click();
+   await revealReportArea(page,takeaway);
    const report=await takeaway.innerText();
    assert.match(report,/Enter the cost of the meals you plan to replace and food at home/);
    assert.doesNotMatch(report,/Your goal:.*less a week/);
@@ -600,9 +615,9 @@ try{
    await page.locator('#restaurant-home-cost summary').click();await page.locator('#restaurantReplacementCost').fill('20');
    await next(page);await next(page);
    await page.getByRole('button',{name:'Make my plan',exact:true}).click();
-   await page.waitForURL('**/plan-preview');
+   await page.waitForURL('**/plan-preview');await waitForPlan(page);
    const meal=page.locator('#area-takeaway');
-   if(!await meal.isVisible())await page.locator('details').filter({has:meal}).locator('summary').first().click();
+   await revealReportArea(page,meal);
    assert.match(await meal.innerText(),/Cafés and restaurants/);
    assert.match(await meal.innerText(),/Possible total reduction: \$140 a week/);
    assert.doesNotMatch(await meal.innerText(),/Takeaway or delivery/);
@@ -733,12 +748,12 @@ try{
    }
    assert.equal(await page.getByRole('button',{name:'Previous question',exact:true}).count(),0,'Final review has no Previous question');
    assert.equal(await page.getByRole('button',{name:/^Check or edit /}).count(),7,'Seven review areas remain editable');
-   await page.getByRole('button',{name:'Make my plan',exact:true}).click();await page.waitForURL('**/plan-preview');
+   await page.getByRole('button',{name:'Make my plan',exact:true}).click();await page.waitForURL('**/plan-preview');await waitForPlan(page);
    await page.waitForSelector('h1');const body=await page.locator('body').innerText();assert.match(body,/7 areas to check/);assert.match(body,/Your goal is to lower your bills/);
    const first=await page.locator('article h2').first().innerText();assert.equal(first,'Insurance');
-   const subs=page.locator('#area-subscriptions');if(!await subs.isVisible())await page.locator('details').filter({has:subs}).locator('summary').first().click();assert.match(await subs.innerText(),/You pay about \$70 a month for subscriptions/);
-   const takeaway=page.locator('#area-takeaway');if(!await takeaway.isVisible())await page.locator('details').filter({has:takeaway}).locator('summary').first().click();assert.match(await takeaway.innerText(),/Total usual weekly cost for the meals you listed: \$280/);assert.match(await takeaway.innerText(),/Possible total reduction: \$80 a week/);assert.match(await takeaway.innerText(),/Cafés and restaurants/);
-   const shoppingCard=page.locator('#area-unplanned');if(!await shoppingCard.isVisible())await page.locator('details').filter({has:shoppingCard}).locator('summary').first().click();assert.match(await shoppingCard.innerText(),/fine to enjoy shopping/i);
+   const subs=page.locator('#area-subscriptions');await revealReportArea(page,subs);assert.match(await subs.innerText(),/You pay about \$70 a month for subscriptions/);
+   const takeaway=page.locator('#area-takeaway');await revealReportArea(page,takeaway);assert.match(await takeaway.innerText(),/Total usual weekly cost for the meals you listed: \$280/);assert.match(await takeaway.innerText(),/Possible total reduction: \$80 a week/);assert.match(await takeaway.innerText(),/Cafés and restaurants/);
+   const shoppingCard=page.locator('#area-unplanned');await revealReportArea(page,shoppingCard);assert.match(await shoppingCard.innerText(),/fine to enjoy shopping/i);
    const insuranceCard=page.locator('#area-insurance');assert.match(await insuranceCard.innerText(),/\$2,820/);
    const energyCard=page.locator('#area-energy');assert.match(await energyCard.innerText(),/\$300 \/ 3 months/);
    await noOverflow(page);await page.screenshot({path:'test-artifacts/seven-area-plan-'+viewport.width+'.png',fullPage:true});
@@ -830,7 +845,7 @@ try{
    await page.locator('#hasGas').selectOption('no');
    await next(page);
    await page.getByRole('button',{name:'Make my plan',exact:true}).click();
-   await page.waitForURL('**/plan-preview');
+   await page.waitForURL('**/plan-preview');await waitForPlan(page);
    const tracker=page.getByRole('region',{name:'See what your changes are worth'});
    await tracker.getByRole('button',{name:/^(Record my first change|Update my progress)$/}).click();
    const opts=await tracker.getByLabel('Which part of your plan changed?').locator('option').allTextContents();
@@ -865,9 +880,9 @@ try{
    await next(page);
    assert.match(await page.locator('body').innerText(),/small-buy total leaves out takeaway/);
    await page.getByRole('button',{name:'Make my plan',exact:true}).click();
-   await page.waitForURL('**/plan-preview');
+   await page.waitForURL('**/plan-preview');await waitForPlan(page);
    const card=page.locator('#area-convenience');
-   if(!await card.isVisible())await page.locator('details').filter({has:card}).locator('summary').first().click();
+   await revealReportArea(page,card);
    assert.match(await card.innerText(),/haven't added a saving for small buys/);
    assert.doesNotMatch(await card.innerText(),/Your goal:.*less each week/);
    await noOverflow(page);
@@ -900,7 +915,7 @@ try{
     await go(page,'/personalise');await page.locator('#demo').selectOption('household-bills');
     await next(page);await next(page);
     await page.getByRole('button',{name:'Make my plan',exact:true}).click();
-    await page.waitForURL('**/plan-preview');
+    await page.waitForURL('**/plan-preview');await waitForPlan(page);
     const sparse=await page.locator('body').innerText();
     assert.match(sparse,/Don't know your bill amounts\?/);
     assert.match(sparse,/provider's app or latest bill/);
@@ -916,7 +931,7 @@ try{
    await page.locator('#mobileMonthly').fill('40');
    await next(page);
    await page.getByRole('button',{name:'Make my plan'}).click();
-   await page.waitForURL('**/plan-preview');
+   await page.waitForURL('**/plan-preview');await waitForPlan(page);
    assert.match(await page.locator('h1').last().innerText(),/1 area to check/);
    const tasks=page.locator('section').filter({has:page.getByRole('heading',{name:'Your 3 things to do first'})});
    assert.equal(await tasks.locator('input[type=checkbox]').count(),3);
@@ -1127,11 +1142,9 @@ try{
   // receive the exact draft from this simulated paid journey.
   await buyer.evaluate(d=>sessionStorage.setItem('spendshift_demo_plan',JSON.stringify(d)),customerDraft);
   await buyer.getByRole('button',{name:'Make my plan',exact:true}).click();
-  await buyer.waitForURL('**/plan-preview');
+  await buyer.waitForURL('**/plan-preview');await waitForPlan(buyer);
   const takeawayCard=buyer.locator('#area-takeaway');
-  if(!await takeawayCard.isVisible()){
-   await buyer.locator('details').filter({has:takeawayCard}).locator('summary').first().click();
-  }
+  await revealReportArea(buyer,takeawayCard);
   const report=await buyer.locator('body').innerText();
   assert.match(report,/Your 7 areas to check/);
   assert.match(report,/Insurance/);
